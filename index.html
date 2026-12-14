@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrashTalk</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  header { padding: .75rem 1rem; background: #0c2340; color: #fff; display: flex; justify-content: space-between; }
+  #map { height: 60vh; }
+  #list { padding: 1rem; max-width: 800px; margin: auto; }
+  .row { display: flex; justify-content: space-between; padding: .45rem 0; border-bottom: 1px solid #ddd; }
+  .pill { padding: .1rem .7rem; border-radius: 1rem; color: #fff; font-weight: 600; }
+</style>
+</head>
+<body>
+<header><strong>TrashTalk</strong><span id="status"></span></header>
+<div id="map"></div>
+<div id="list"></div>
+<p style="max-width:800px;margin:auto;padding:0 1rem 1rem;font-size:.85rem;color:#666">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const SUPABASE_URL = "https://geajijxjmdnqsouglejt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
+const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 6 am reading
+const REFRESH_MS = 60000;
+const YELLOW_AT = 50;      // fill % where the marker turns yellow
+const RED_AT = 70;         // fill % where the marker turns red (agree on this with ND Operations)
+
+const headers = { apikey: SUPABASE_KEY };
+if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
+
+const map = L.map("map").setView([41.7052, -86.2353], 16);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+
+const markers = {};
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function colorFor(b) {
+  if (b.stale || b.fill == null) return "#7f7f7f";
+  if (b.fill >= b.limit || b.fill >= RED_AT) return "#d62828";
+  if (b.fill >= YELLOW_AT) return "#f4a300";
+  return "#2a9d3f";
+}
+
+async function get(path) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers });
+  if (!r.ok) throw new Error(`${path} returned ${r.status}`);
+  return r.json();
+}
+
+async function refresh() {
+  try {
+    const [bins, latest] = await Promise.all([
+      get("bins?select=*"),
+      get("latest_readings?select=*")
+    ]);
+    const byBin = Object.fromEntries(latest.map(r => [r.bin_id, r]));
+    const now = Date.now();
+
+    const rows = bins.map(b => {
+      const r = byBin[b.id];
+      const ageMin = r ? (now - new Date(r.created_at)) / 60000 : null;
+      return { ...b, fill: r ? r.fill_pct : null, ageMin,
+               battery: r ? r.battery_v : null,
+               stale: !r || ageMin > STALE_MIN,
+               limit: (b.depth_cm - b.blind_zone_cm) / b.depth_cm * 100 };
+    });
+
+    rows.forEach(b => {
+      const color = colorFor(b);
+      const html = `<strong>${esc(b.name)}</strong><br>` +
+        (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
+        (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
+        (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
+        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(2)} V` : "");
+      if (markers[b.id]) {
+        markers[b.id].setStyle({ color, fillColor: color })
+                     .setPopupContent(html).setLatLng([b.lat, b.lng]);
+      } else {
+        markers[b.id] = L.circleMarker([b.lat, b.lng],
+          { radius: 14, color, fillColor: color, fillOpacity: 0.85 })
+          .bindPopup(html).addTo(map);
+      }
+    });
+
+    rows.sort((a, b) => (b.fill ?? -1) - (a.fill ?? -1));
+    document.getElementById("list").innerHTML = rows.map(b =>
+      `<div class="row"><span>${esc(b.name)}</span>` +
+      `<span class="pill" style="background:${colorFor(b)}">` +
+      `${b.fill == null ? "no data" : Math.round(b.fill) + "%" + (b.fill >= b.limit ? "*" : "")}${b.stale && b.fill != null ? " (stale)" : ""}` +
+      `</span></div>`).join("");
+
+    document.getElementById("status").textContent =
+      "Updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    document.getElementById("status").textContent = "Error: " + err.message;
+    console.error(err);
+  }
+}
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
