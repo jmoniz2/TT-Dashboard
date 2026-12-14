@@ -24,11 +24,12 @@
 <script>
 const SUPABASE_URL = "https://geajijxjmdnqsouglejt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
-const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 6 am reading
+const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 4 am reading
 const REFRESH_MS = 60000;
 const YELLOW_AT = 50;      // fill % where the marker turns yellow
-const RED_AT = 70;         // fill % where the marker turns red (agree on this with ND Operations)
-
+const RED_AT = 70;         // fill % where the marker turns red 
+const LOW_BATT_V = 9.5;   // 8 x AA alkaline: about 1.2 V per cell.
+  
 const headers = { apikey: SUPABASE_KEY };
 if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
 
@@ -78,8 +79,7 @@ async function refresh() {
         (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
         (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
         (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
-        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(2)} V` : "");
-      if (markers[b.id]) {
+        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");      if (markers[b.id]) {
         markers[b.id].setStyle({ color, fillColor: color })
                      .setPopupContent(html).setLatLng([b.lat, b.lng]);
       } else {
