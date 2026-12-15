@@ -6,18 +6,10 @@
 <title>TrashTalk</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-  [hidden] { display: none !important; }
   body { margin: 0; font-family: system-ui, sans-serif; }
   header { padding: .75rem 1rem; background: #0c2340; color: #fff; display: flex; justify-content: space-between; align-items: center; }
   .brand { display: flex; align-items: center; gap: .6rem; }
   .brand img { height: 2.4rem; width: auto; }
-  #logout { margin-left: .75rem; padding: .3rem .8rem; cursor: pointer; }
-  #login { display: flex; justify-content: center; padding: 2rem 1rem; }
-  #loginForm { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: .75rem; }
-  #loginForm label { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; }
-  #loginForm input { padding: .5rem; font-size: 1rem; }
-  #loginForm button { padding: .6rem 1rem; font-size: 1rem; cursor: pointer; }
-  #loginError { color: #d62828; min-height: 1.2em; margin: 0; }
   #map { height: 60vh; }
   #list { padding: 1rem; max-width: 800px; margin: auto; }
   .row { display: flex; justify-content: space-between; padding: .45rem 0; border-bottom: 1px solid #ddd; }
@@ -27,27 +19,13 @@
 <body>
 <header>
   <span class="brand"><img src="logo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
-  <span><span id="status"></span><button id="logout" hidden>Sign out</button></span>
+  <span id="status"></span>
 </header>
-
-<div id="login" hidden>
-  <form id="loginForm">
-    <h2>Staff sign in</h2>
-    <label>Email <input id="email" type="email" required autocomplete="username"></label>
-    <label>Password <input id="password" type="password" required autocomplete="current-password"></label>
-    <button type="submit">Sign in</button>
-    <p id="loginError" role="alert"></p>
-  </form>
-</div>
-
-<div id="app" hidden>
-  <div id="map"></div>
-  <div id="list"></div>
-  <p style="max-width:800px;margin:auto;padding:0 1rem 1rem;font-size:.85rem;color:#666">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
-</div>
+<div id="map"></div>
+<div id="list"></div>
+<p style="max-width:800px;margin:auto;padding:0 1rem 1rem;font-size:.85rem;color:#666">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SUPABASE_URL = "https://geajijxjmdnqsouglejt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
@@ -57,14 +35,16 @@ const YELLOW_AT = 50;      // fill % where the marker turns yellow
 const RED_AT = 70;         // fill % where the marker turns red
 const LOW_BATT_V = 9.5;    // 8 x AA alkaline: about 1.2 V per cell.
 
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const headers = { apikey: SUPABASE_KEY };
+if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
 
-let map = null;
-let timer = null;
-let fitted = false;
-let appShown = false;
+const map = L.map("map").setView([41.698, -86.238], 16);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+
 const markers = {};
-
+let fitted = false;
 const esc = s => String(s).replace(/[&<>"']/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -75,52 +55,18 @@ function colorFor(b) {
   return "#2a9d3f";
 }
 
-function initMap() {
-  map = L.map("map").setView([41.698, -86.238], 16);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
-  }).addTo(map);
-}
-
-function clearData() {
-  Object.values(markers).forEach(m => m.remove());
-  Object.keys(markers).forEach(k => delete markers[k]);
-  document.getElementById("list").innerHTML = "";
-  fitted = false;
-}
-
-function showLogin() {
-  appShown = false;
-  if (timer) { clearInterval(timer); timer = null; }
-  clearData();
-  document.getElementById("app").hidden = true;
-  document.getElementById("logout").hidden = true;
-  document.getElementById("login").hidden = false;
-  document.getElementById("status").textContent = "";
-}
-
-function showApp() {
-  if (appShown) return;
-  appShown = true;
-  document.getElementById("login").hidden = true;
-  document.getElementById("app").hidden = false;
-  document.getElementById("logout").hidden = false;
-  if (!map) initMap();
-  map.invalidateSize();
-  refresh();
-  timer = setInterval(refresh, REFRESH_MS);
-}
-
-async function get(table) {
-  const { data, error } = await sb.from(table).select("*");
-  if (error) throw new Error(`${table}: ${error.message}`);
-  return data;
+async function get(path) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers });
+  if (!r.ok) throw new Error(`${path} returned ${r.status}`);
+  return r.json();
 }
 
 async function refresh() {
   try {
-    const [bins, latest] = await Promise.all([get("bins"), get("latest_readings")]);
-    if (!appShown) return;                       // signed out while loading
+    const [bins, latest] = await Promise.all([
+      get("bins?select=*"),
+      get("latest_readings?select=*")
+    ]);
     const byBin = Object.fromEntries(latest.map(r => [r.bin_id, r]));
     const now = Date.now();
 
@@ -171,25 +117,8 @@ async function refresh() {
   }
 }
 
-document.getElementById("loginForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const errBox = document.getElementById("loginError");
-  errBox.textContent = "";
-  const { error } = await sb.auth.signInWithPassword({
-    email: document.getElementById("email").value.trim(),
-    password: document.getElementById("password").value
-  });
-  if (error) errBox.textContent = error.message;
-  else document.getElementById("password").value = "";
-});
-
-document.getElementById("logout").addEventListener("click", () => sb.auth.signOut());
-
-// react to sign-in, sign-out, and restored sessions
-sb.auth.onAuthStateChange((event, session) => {
-  setTimeout(() => { session ? showApp() : showLogin(); }, 0);
-});
-sb.auth.getSession().then(({ data }) => { data.session ? showApp() : showLogin(); });
+refresh();
+setInterval(refresh, REFRESH_MS);
 </script>
 </body>
 </html>
