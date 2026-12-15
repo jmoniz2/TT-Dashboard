@@ -106,7 +106,7 @@ async function refresh() {
     document.getElementById("list").innerHTML = rows.map(b =>
       `<div class="row"><span>${esc(b.name)}</span>` +
       `<span class="pill" style="background:${colorFor(b)}">` +
-      `${b.fill == null ? "no data" : Math.round(b.fill) + "%" + (b.fill >= b.limit ? "*" : "")}${b.stale && b.fill != null ? " (stale)" : ""}` +
+      `${b.fill == null ? "no data" : Math.round(b.fill) + "%" + (b.fill >= b.limit ? "*" : "")}` +
       `</span></div>`).join("");
 
     document.getElementById("status").textContent =
