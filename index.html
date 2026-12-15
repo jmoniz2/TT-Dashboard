@@ -6,10 +6,18 @@
 <title>TrashTalk</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
+  [hidden] { display: none !important; }
   body { margin: 0; font-family: system-ui, sans-serif; }
-  header { padding: .75rem 1rem; background: #031e3c; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  header { padding: .75rem 1rem; background: #0c2340; color: #fff; display: flex; justify-content: space-between; align-items: center; }
   .brand { display: flex; align-items: center; gap: .6rem; }
   .brand img { height: 2.4rem; width: auto; }
+  #logout { margin-left: .75rem; padding: .3rem .8rem; cursor: pointer; }
+  #login { display: flex; justify-content: center; padding: 2rem 1rem; }
+  #loginForm { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: .75rem; }
+  #loginForm label { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; }
+  #loginForm input { padding: .5rem; font-size: 1rem; }
+  #loginForm button { padding: .6rem 1rem; font-size: 1rem; cursor: pointer; }
+  #loginError { color: #d62828; min-height: 1.2em; margin: 0; }
   #map { height: 60vh; }
   #list { padding: 1rem; max-width: 800px; margin: auto; }
   .row { display: flex; justify-content: space-between; padding: .45rem 0; border-bottom: 1px solid #ddd; }
@@ -18,32 +26,45 @@
 </head>
 <body>
 <header>
-  <span class="brand"><img src="cloverLogo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
-  <span id="status"></span>
+  <span class="brand"><img src="logo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
+  <span><span id="status"></span><button id="logout" hidden>Sign out</button></span>
 </header>
-<div id="map"></div>
-<div id="list"></div>
-<p style="max-width:800px;margin:auto;padding:0 1rem 1rem;font-size:.85rem;color:#666">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
+
+<div id="login" hidden>
+  <form id="loginForm">
+    <h2>Staff sign in</h2>
+    <label>Email <input id="email" type="email" required autocomplete="username"></label>
+    <label>Password <input id="password" type="password" required autocomplete="current-password"></label>
+    <button type="submit">Sign in</button>
+    <p id="loginError" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <div id="map"></div>
+  <div id="list"></div>
+  <p style="max-width:800px;margin:auto;padding:0 1rem 1rem;font-size:.85rem;color:#666">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SUPABASE_URL = "https://geajijxjmdnqsouglejt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
 const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 4 am reading
 const REFRESH_MS = 60000;
 const YELLOW_AT = 50;      // fill % where the marker turns yellow
-const RED_AT = 70;         // fill % where the marker turns red 
-const LOW_BATT_V = 9.5;   // 8 x AA alkaline: about 1.2 V per cell.
-  
-const headers = { apikey: SUPABASE_KEY };
-if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
+const RED_AT = 70;         // fill % where the marker turns red
+const LOW_BATT_V = 9.5;    // 8 x AA alkaline: about 1.2 V per cell.
 
-const map = L.map("map").setView([41.7052, -86.2353], 16);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
-}).addTo(map);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+let map = null;
+let timer = null;
+let fitted = false;
+let appShown = false;
 const markers = {};
+
 const esc = s => String(s).replace(/[&<>"']/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -54,18 +75,52 @@ function colorFor(b) {
   return "#2a9d3f";
 }
 
-async function get(path) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers });
-  if (!r.ok) throw new Error(`${path} returned ${r.status}`);
-  return r.json();
+function initMap() {
+  map = L.map("map").setView([41.698, -86.238], 16);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+  }).addTo(map);
+}
+
+function clearData() {
+  Object.values(markers).forEach(m => m.remove());
+  Object.keys(markers).forEach(k => delete markers[k]);
+  document.getElementById("list").innerHTML = "";
+  fitted = false;
+}
+
+function showLogin() {
+  appShown = false;
+  if (timer) { clearInterval(timer); timer = null; }
+  clearData();
+  document.getElementById("app").hidden = true;
+  document.getElementById("logout").hidden = true;
+  document.getElementById("login").hidden = false;
+  document.getElementById("status").textContent = "";
+}
+
+function showApp() {
+  if (appShown) return;
+  appShown = true;
+  document.getElementById("login").hidden = true;
+  document.getElementById("app").hidden = false;
+  document.getElementById("logout").hidden = false;
+  if (!map) initMap();
+  map.invalidateSize();
+  refresh();
+  timer = setInterval(refresh, REFRESH_MS);
+}
+
+async function get(table) {
+  const { data, error } = await sb.from(table).select("*");
+  if (error) throw new Error(`${table}: ${error.message}`);
+  return data;
 }
 
 async function refresh() {
   try {
-    const [bins, latest] = await Promise.all([
-      get("bins?select=*"),
-      get("latest_readings?select=*")
-    ]);
+    const [bins, latest] = await Promise.all([get("bins"), get("latest_readings")]);
+    if (!appShown) return;                       // signed out while loading
     const byBin = Object.fromEntries(latest.map(r => [r.bin_id, r]));
     const now = Date.now();
 
@@ -84,7 +139,8 @@ async function refresh() {
         (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
         (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
         (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
-        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");      if (markers[b.id]) {
+        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");
+      if (markers[b.id]) {
         markers[b.id].setStyle({ color, fillColor: color })
                      .setPopupContent(html).setLatLng([b.lat, b.lng]);
       } else {
@@ -93,6 +149,12 @@ async function refresh() {
           .bindPopup(html).addTo(map);
       }
     });
+
+    if (!fitted && Object.keys(markers).length) {
+      map.fitBounds(Object.values(markers).map(m => m.getLatLng()),
+                    { padding: [40, 40], maxZoom: 17 });
+      fitted = true;
+    }
 
     rows.sort((a, b) => (b.fill ?? -1) - (a.fill ?? -1));
     document.getElementById("list").innerHTML = rows.map(b =>
@@ -109,8 +171,25 @@ async function refresh() {
   }
 }
 
-refresh();
-setInterval(refresh, REFRESH_MS);
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const errBox = document.getElementById("loginError");
+  errBox.textContent = "";
+  const { error } = await sb.auth.signInWithPassword({
+    email: document.getElementById("email").value.trim(),
+    password: document.getElementById("password").value
+  });
+  if (error) errBox.textContent = error.message;
+  else document.getElementById("password").value = "";
+});
+
+document.getElementById("logout").addEventListener("click", () => sb.auth.signOut());
+
+// react to sign-in, sign-out, and restored sessions
+sb.auth.onAuthStateChange((event, session) => {
+  setTimeout(() => { session ? showApp() : showLogin(); }, 0);
+});
+sb.auth.getSession().then(({ data }) => { data.session ? showApp() : showLogin(); });
 </script>
 </body>
 </html>
