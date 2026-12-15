@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; }
-  header { padding: .75rem 1rem; background: #0c2340; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  header { padding: .75rem 1rem; background: #031e3c; color: #fff; display: flex; justify-content: space-between; align-items: center; }
   .brand { display: flex; align-items: center; gap: .6rem; }
   .brand img { height: 2.4rem; width: auto; }
   #map { height: 60vh; }
@@ -18,7 +18,7 @@
 </head>
 <body>
 <header>
-  <span class="brand"><img src="logo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
+  <span class="brand"><img src="cloverLogo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
   <span id="status"></span>
 </header>
 <div id="map"></div>
@@ -32,19 +32,18 @@ const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
 const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 4 am reading
 const REFRESH_MS = 60000;
 const YELLOW_AT = 50;      // fill % where the marker turns yellow
-const RED_AT = 70;         // fill % where the marker turns red
-const LOW_BATT_V = 9.5;    // 8 x AA alkaline: about 1.2 V per cell.
-
+const RED_AT = 70;         // fill % where the marker turns red 
+const LOW_BATT_V = 9.5;   // 8 x AA alkaline: about 1.2 V per cell.
+  
 const headers = { apikey: SUPABASE_KEY };
 if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
 
-const map = L.map("map").setView([41.698, -86.238], 16);
+const map = L.map("map").setView([41.7052, -86.2353], 16);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
 }).addTo(map);
 
 const markers = {};
-let fitted = false;
 const esc = s => String(s).replace(/[&<>"']/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -85,8 +84,7 @@ async function refresh() {
         (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
         (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
         (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
-        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");
-      if (markers[b.id]) {
+        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");      if (markers[b.id]) {
         markers[b.id].setStyle({ color, fillColor: color })
                      .setPopupContent(html).setLatLng([b.lat, b.lng]);
       } else {
@@ -95,12 +93,6 @@ async function refresh() {
           .bindPopup(html).addTo(map);
       }
     });
-
-    if (!fitted && Object.keys(markers).length) {
-      map.fitBounds(Object.values(markers).map(m => m.getLatLng()),
-                    { padding: [40, 40], maxZoom: 17 });
-      fitted = true;
-    }
 
     rows.sort((a, b) => (b.fill ?? -1) - (a.fill ?? -1));
     document.getElementById("list").innerHTML = rows.map(b =>
