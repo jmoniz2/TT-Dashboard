@@ -26,7 +26,7 @@
 <div id="map"></div>
 <div id="list"></div>
 <p class="note">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
-<p class="note">Purple outline / "Odor risk": the bin has held 25% or more for over 3 days without being emptied, so it should be emptied to prevent odor even if it is not full.</p>
+<p class="note">Purple outline / "Odor risk": the bin has held 25% or more for over 4 days without being emptied, so it should be emptied to prevent odor even if it is not full.</p>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -78,7 +78,7 @@ async function refresh() {
     const [bins, latest, status] = await Promise.all([
       get("bins?select=*"),
       get("latest_readings?select=*"),
-      get("bin_status?select=bin_id,odor_risk,since_emptied")
+      get("bin_status?select=bin_id,odor_risk,above_since")
     ]);
     const byBin = Object.fromEntries(latest.map(r => [r.bin_id, r]));
     const statusByBin = Object.fromEntries(status.map(s => [s.bin_id, s]));
@@ -94,7 +94,7 @@ async function refresh() {
                stale,
                // Odor risk only means something while the bin is reporting.
                odor: !!(s && s.odor_risk) && !stale,
-               odorDays: s && s.since_emptied ? (now - new Date(s.since_emptied)) / 86400000 : null,
+               odorDays: s && s.above_since ? (now - new Date(s.above_since)) / 86400000 : null,
                limit: (b.depth_cm - b.blind_zone_cm) / b.depth_cm * 100 };
     });
 
@@ -103,7 +103,7 @@ async function refresh() {
       const html = `<strong>${esc(b.name)}</strong><br>` +
         (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
         (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
-        (b.odor ? `<br><strong style="color:${ODOR_COLOR}">Odor risk:</strong> over 25% for ${Math.floor(b.odorDays)} days without being emptied` : "") +
+        (b.odor ? `<br><strong style="color:${ODOR_COLOR}">Odor risk:</strong> at 25% or more for ${Math.floor(b.odorDays)} days` : "") +
         (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
         (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");
       if (markers[b.id]) {
