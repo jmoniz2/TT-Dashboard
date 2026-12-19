@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrashTalk</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  header { padding: .75rem 1rem; background: #0c2340; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  .brand { display: flex; align-items: center; gap: .6rem; }
+  .brand img { height: 2.4rem; width: auto; }
+  #map { height: 60vh; }
+  #list { padding: 1rem; max-width: 800px; margin: auto; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: .45rem 0; border-bottom: 1px solid #ddd; }
+  .pill { padding: .1rem .7rem; border-radius: 1rem; color: #fff; font-weight: 600; }
+  .odor { margin-right: .5rem; padding: .1rem .55rem; border-radius: 1rem; background: #fff; color: #6a1b9a; border: 2px solid #6a1b9a; font-size: .8rem; font-weight: 600; }
+  .note { max-width: 800px; margin: auto; padding: 0 1rem 1rem; font-size: .85rem; color: #666; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand"><img src="logo.png" alt="TrashTalk logo"><strong>TrashTalk</strong></span>
+  <span id="status"></span>
+</header>
+<div id="map"></div>
+<div id="list"></div>
+<p class="note">* Above this level the sensor cannot reliably measure how full the bin is. Treat these bins as needing service.</p>
+<p class="note">Purple outline / "Odor risk": the bin has held 25% or more for over 3 days without being emptied, so it should be emptied to prevent odor even if it is not full.</p>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const SUPABASE_URL = "https://geajijxjmdnqsouglejt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_eVYguKTmKa5CTj9Emct0wg_eDJh9P4o";
+const STALE_MIN = 1560;           // 26 hours: gray out a bin that missed its daily 4 am reading
+const REFRESH_MS = 60000;
+const YELLOW_AT = 50;      // fill % where the marker turns yellow
+const RED_AT = 70;         // fill % where the marker turns red
+const LOW_BATT_V = 9.5;    // 8 x AA alkaline: about 1.2 V per cell.
+const ODOR_COLOR = "#6a1b9a";  // outline color for bins flagged odor_risk
+
+const headers = { apikey: SUPABASE_KEY };
+if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
+
+const map = L.map("map").setView([41.698, -86.238], 16);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+
+const markers = {};
+let fitted = false;
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function colorFor(b) {
+  if (b.stale || b.fill == null) return "#7f7f7f";
+  if (b.fill >= b.limit || b.fill >= RED_AT) return "#d62828";
+  if (b.fill >= YELLOW_AT) return "#f4a300";
+  return "#2a9d3f";
+}
+
+// Marker style: fill color shows how full; a thick purple outline shows odor risk.
+function styleFor(b) {
+  const color = colorFor(b);
+  return b.odor
+    ? { color: ODOR_COLOR, weight: 5, fillColor: color }
+    : { color, weight: 3, fillColor: color };
+}
+
+async function get(path) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers });
+  if (!r.ok) throw new Error(`${path} returned ${r.status}`);
+  return r.json();
+}
+
+async function refresh() {
+  try {
+    const [bins, latest, status] = await Promise.all([
+      get("bins?select=*"),
+      get("latest_readings?select=*"),
+      get("bin_status?select=bin_id,odor_risk,since_emptied")
+    ]);
+    const byBin = Object.fromEntries(latest.map(r => [r.bin_id, r]));
+    const statusByBin = Object.fromEntries(status.map(s => [s.bin_id, s]));
+    const now = Date.now();
+
+    const rows = bins.map(b => {
+      const r = byBin[b.id];
+      const s = statusByBin[b.id];
+      const ageMin = r ? (now - new Date(r.created_at)) / 60000 : null;
+      const stale = !r || ageMin > STALE_MIN;
+      return { ...b, fill: r ? r.fill_pct : null, ageMin,
+               battery: r ? r.battery_v : null,
+               stale,
+               // Odor risk only means something while the bin is reporting.
+               odor: !!(s && s.odor_risk) && !stale,
+               odorDays: s && s.since_emptied ? (now - new Date(s.since_emptied)) / 86400000 : null,
+               limit: (b.depth_cm - b.blind_zone_cm) / b.depth_cm * 100 };
+    });
+
+    rows.forEach(b => {
+      const style = styleFor(b);
+      const html = `<strong>${esc(b.name)}</strong><br>` +
+        (b.fill == null ? "No data yet" : `${Math.round(b.fill)}% full${b.fill >= b.limit ? "*" : ""}`) +
+        (b.ageMin == null ? "" : `<br>Last reading ${Math.round(b.ageMin)} min ago`) +
+        (b.odor ? `<br><strong style="color:${ODOR_COLOR}">Odor risk:</strong> over 25% for ${Math.floor(b.odorDays)} days without being emptied` : "") +
+        (b.fill != null && b.fill >= b.limit ? `<br><small>*Above ${Math.round(b.limit)}% the sensor cannot reliably measure how full the bin is.</small>` : "") +
+        (b.battery > 0 ? `<br>Battery ${b.battery.toFixed(1)} V${b.battery < LOW_BATT_V ? " (low: replace soon)" : ""}` : "");
+      if (markers[b.id]) {
+        markers[b.id].setStyle(style)
+                     .setPopupContent(html).setLatLng([b.lat, b.lng]);
+      } else {
+        markers[b.id] = L.circleMarker([b.lat, b.lng],
+          { radius: 14, fillOpacity: 0.85, ...style })
+          .bindPopup(html).addTo(map);
+      }
+    });
+
+    if (!fitted && Object.keys(markers).length) {
+      map.fitBounds(Object.values(markers).map(m => m.getLatLng()),
+                    { padding: [40, 40], maxZoom: 17 });
+      fitted = true;
+    }
+
+    rows.sort((a, b) => (b.fill ?? -1) - (a.fill ?? -1));
+    document.getElementById("list").innerHTML = rows.map(b =>
+      `<div class="row"><span>${esc(b.name)}</span><span>` +
+      (b.odor ? `<span class="odor">Odor risk</span>` : "") +
+      `<span class="pill" style="background:${colorFor(b)}">` +
+      `${b.fill == null ? "no data" : Math.round(b.fill) + "%" + (b.fill >= b.limit ? "*" : "")}` +
+      `</span></span></div>`).join("");
+
+    document.getElementById("status").textContent =
+      "Updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    document.getElementById("status").textContent = "Error: " + err.message;
+    console.error(err);
+  }
+}
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
